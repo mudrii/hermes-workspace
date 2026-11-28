@@ -7,7 +7,7 @@
  */
 import { createFileRoute } from '@tanstack/react-router'
 import { isAuthenticated } from '../../server/auth-middleware'
-import { BEARER_TOKEN, CLAUDE_API, CLAUDE_DASHBOARD_URL } from '../../server/gateway-capabilities'
+import { dashboardFetch, optionalGatewayFetch } from '../../server/gateway-capabilities'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
@@ -57,10 +57,6 @@ function getProfileNames(): string[] {
   }
 }
 
-function authHeaders(): Record<string, string> {
-  return BEARER_TOKEN ? { Authorization: `Bearer ${BEARER_TOKEN}` } : {}
-}
-
 function titleCaseProfile(name: string): string {
   return name
     .split(/[-_\s]+/)
@@ -104,13 +100,15 @@ function normalizeAssigneePayload(payload: unknown, humanReviewer: string | null
   return assignees
 }
 
-async function fetchJson(url: string): Promise<unknown | null> {
+async function fetchJson(
+  path: string,
+  fetchResponse: (path: string, init: RequestInit) => Promise<Response | null>,
+): Promise<unknown | null> {
   try {
-    const res = await fetch(url, {
+    const res = await fetchResponse(path, {
       signal: AbortSignal.timeout(2000),
-      headers: authHeaders(),
     })
-    if (!res.ok) return null
+    if (!res?.ok) return null
     return await res.json()
   } catch {
     return null
@@ -133,8 +131,8 @@ export const Route = createFileRoute('/api/claude-tasks-assignees')({
         // Hermes kanban CLI and includes ~/.hermes/profiles plus assignees
         // already present on the board.
         const remotePayload =
-          await fetchJson(`${CLAUDE_DASHBOARD_URL}/api/plugins/kanban/assignees`) ??
-          await fetchJson(`${CLAUDE_API}/api/tasks/assignees`)
+          await fetchJson('/api/plugins/kanban/assignees', dashboardFetch) ??
+          await fetchJson('/api/tasks/assignees', optionalGatewayFetch)
         const remoteAssignees = remotePayload
           ? normalizeAssigneePayload(remotePayload, humanReviewer)
           : []

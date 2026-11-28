@@ -29,11 +29,10 @@ pnpm dev
 For real cross-device multiplayer (no setup, hosted hub):
 
 ```bash
-# Just run pnpm dev. The .env already wires VITE_PLAYGROUND_WS_URL to a
-# Cloudflare Worker + Durable Object hub at:
-#   wss://hermes-playground-ws.myaurora-agi.workers.dev/playground
-# Open /playground in two devices on different networks — they'll meet there.
-pnpm dev
+# Opt in to the hosted hub on each Workspace instance.
+VITE_PLAYGROUND_WS_URL=wss://hermes-playground-ws.myaurora-agi.workers.dev/playground \
+  VITE_PLAYGROUND_STATS_URL=https://hermes-playground-ws.myaurora-agi.workers.dev/stats \
+  pnpm dev
 ```
 
 Want your own hub?

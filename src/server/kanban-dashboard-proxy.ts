@@ -24,10 +24,7 @@
  *
  * See v2.3.0 plan.
  */
-import {
-  CLAUDE_DASHBOARD_URL,
-  fetchDashboardToken,
-} from './gateway-capabilities'
+import { dashboardFetch } from './gateway-capabilities'
 
 const PROXY_TIMEOUT_MS = 10_000
 
@@ -53,44 +50,16 @@ export type DashboardKanbanBoardResponse = {
   }>
 }
 
-/**
- * Build headers for dashboard kanban API calls. The plugin route is
- * unauthenticated by design (loopback only), but we still pass the
- * dashboard session token if we have one — some setups proxy the
- * dashboard behind auth that requires it.
- */
-async function buildHeaders(): Promise<Record<string, string>> {
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-  }
-  try {
-    const token = await fetchDashboardToken()
-    if (token) headers.Authorization = `Bearer ${token}`
-  } catch {
-    // Token fetch is best-effort. The plugin route works without it
-    // on standard loopback installs.
-  }
-  return headers
-}
-
-function dashboardUrl(path: string, params: Record<string, string | undefined> = {}): string {
-  const base = CLAUDE_DASHBOARD_URL.replace(/\/+$/, '')
-  const url = new URL(`${base}${path}`)
-  for (const [key, value] of Object.entries(params)) {
-    if (value !== undefined && value !== '') url.searchParams.set(key, value)
-  }
-  return url.toString()
-}
-
-async function dashboardFetch<T>(
+async function fetchKanbanJson<T>(
   path: string,
   init: RequestInit = {},
-  params: Record<string, string | undefined> = {},
+  board?: string,
 ): Promise<T> {
-  const headers = await buildHeaders()
-  const res = await fetch(dashboardUrl(path, params), {
+  const query = board ? `?${new URLSearchParams({ board })}` : ''
+  const res = await dashboardFetch(`${path}${query}`, {
     ...init,
-    headers: { ...headers, ...(init.headers || {}) },
+    headers: { 'Content-Type': 'application/json' },
+    redirect: 'error',
     signal: AbortSignal.timeout(PROXY_TIMEOUT_MS),
   })
   if (!res.ok) {
@@ -106,10 +75,10 @@ async function dashboardFetch<T>(
 export function fetchDashboardKanbanBoard(
   board?: string,
 ): Promise<DashboardKanbanBoardResponse> {
-  return dashboardFetch<DashboardKanbanBoardResponse>(
+  return fetchKanbanJson<DashboardKanbanBoardResponse>(
     '/api/plugins/kanban/board',
     {},
-    board ? { board } : {},
+    board,
   )
 }
 
@@ -119,10 +88,10 @@ export async function fetchDashboardKanbanTask(
   board?: string,
 ): Promise<DashboardKanbanTask | null> {
   try {
-    const wrapped = await dashboardFetch<{ task?: DashboardKanbanTask }>(
+    const wrapped = await fetchKanbanJson<{ task?: DashboardKanbanTask }>(
       `/api/plugins/kanban/tasks/${encodeURIComponent(taskId)}`,
       {},
-      board ? { board } : {},
+      board,
     )
     return wrapped.task ?? null
   } catch (err) {
@@ -147,13 +116,13 @@ export async function createDashboardKanbanTask(
   input: CreateDashboardKanbanTaskInput,
   board?: string,
 ): Promise<DashboardKanbanTask> {
-  const wrapped = await dashboardFetch<{ task: DashboardKanbanTask }>(
+  const wrapped = await fetchKanbanJson<{ task: DashboardKanbanTask }>(
     '/api/plugins/kanban/tasks',
     {
       method: 'POST',
       body: JSON.stringify(input),
     },
-    board ? { board } : {},
+    board,
   )
   return wrapped.task
 }
@@ -172,13 +141,13 @@ export async function updateDashboardKanbanTask(
   updates: UpdateDashboardKanbanTaskInput,
   board?: string,
 ): Promise<DashboardKanbanTask> {
-  const wrapped = await dashboardFetch<{ task: DashboardKanbanTask }>(
+  const wrapped = await fetchKanbanJson<{ task: DashboardKanbanTask }>(
     `/api/plugins/kanban/tasks/${encodeURIComponent(taskId)}`,
     {
       method: 'PATCH',
       body: JSON.stringify(updates),
     },
-    board ? { board } : {},
+    board,
   )
   return wrapped.task
 }
@@ -199,5 +168,5 @@ export function listDashboardKanbanBoards(): Promise<{
   boards: Array<DashboardKanbanBoard>
   current: string
 }> {
-  return dashboardFetch('/api/plugins/kanban/boards')
+  return fetchKanbanJson('/api/plugins/kanban/boards')
 }

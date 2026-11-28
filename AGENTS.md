@@ -1,8 +1,8 @@
 # Hermes Workspace Agent Contract
 
-This workspace uses semantic Hermes swarm workers, not numbered-only lanes. The source of truth for routing is `swarm.yaml`; each worker also has a matching profile under `~/.hermes/profiles/<worker-id>/`, a role skill `<worker-id>-core`, and a wrapper in `~/.local/bin/`.
+Use `swarm.yaml` for semantic worker roles. The table below lists role templates. A worker appears in the live roster once its profile exists under `~/.hermes/profiles/<worker-id>/`. Before dispatch, verify its provider/model, role skill, MCP servers, and wrapper.
 
-## Current semantic roster
+## Semantic worker templates
 
 | Worker | Wrapper | Tools | Skills | MCP | Plugins |
 |---|---|---|---|---|---|
@@ -23,7 +23,7 @@ This workspace uses semantic Hermes swarm workers, not numbered-only lanes. The 
 - Prefer GBrain-first lookup for context-sensitive RAZSOC/Hermes/workflow decisions.
 - Builder implements; Reviewer gates; QA verifies behavior; Orchestrator routes and enforces greenlight.
 - Do not enable optional Hermes plugins globally unless the task explicitly needs them; record plugin/toolset alignment in `swarm.yaml` first.
-- For local Workspace pairing/debugging, treat **one gateway + one dashboard** as canonical: `hermes gateway run` on `:8642` and `hermes dashboard` on `:9119`. Before starting another gateway, verify `curl http://127.0.0.1:3000/api/sessions` (or the active workspace port) first. If Sessions already returns data, refresh/reprobe the UI instead of spawning a duplicate gateway.
+- For local Workspace pairing or troubleshooting, follow [the service guide](docs/dashboard-service.md) to verify the configured API and dashboard endpoints before starting a service.
 - If the default model is `gpt-5.4` / `openai-codex`, remember that chat depends on a live local Codex CLI login (`codex login`).
 
 ## Windows-specific notes (2026-06-01)
@@ -41,7 +41,7 @@ This workspace uses semantic Hermes swarm workers, not numbered-only lanes. The 
 - **Windows spawn fixes** (in `electron/main.cjs`): `spawnDetached()` uses `cmd /c` on Windows (not `bash -lc`), log paths use `%TEMP%` (not `/tmp`), `isHermesInstalled()` uses `where hermes`, `installHermesInBackground()` uses `pip install` (not `curl|bash`).
 - **Two `.env` files**: Gateway reads `C:\\Users\\<you>\\AppData\\Local\\hermes\\.env`; CLI reads `C:\\Users\\<you>\\.hermes\\.env`; workspace reads `hermes-workspace\\.env`. Keep API keys in sync across all three.
 - **Gateway API server**: Requires `API_SERVER_ENABLED=true` + `API_SERVER_KEY` in the gateway's `.env`. Without these, the gateway starts with no connected platforms.
-- **Workspace env vars**: Runtime reads `CLAUDE_API_URL` / `CLAUDE_API_TOKEN` / `CLAUDE_DASHBOARD_URL` (not `HERMES_*` variants).
+- **Workspace env vars**: Use `HERMES_API_URL`, `HERMES_API_TOKEN`, and `HERMES_DASHBOARD_URL`. The `CLAUDE_*` names are compatibility aliases.
 - **sqlite3 CLI**: Not bundled on Windows. Install via `winget install SQLite.SQLite`, then copy `sqlite3.exe` to a Git Bash PATH directory (winget installs to a long path not in PATH).
 - **claude CLI**: Required for Claude Tasks / Conductor features. Install via `npm install -g @anthropic-ai/claude-code`.
 - **Port conflicts**: Use `netstat -ano | findstr :<port>` + `Stop-Process -Id <PID> -Force` (PowerShell) — `lsof` not available in Git Bash on Windows.

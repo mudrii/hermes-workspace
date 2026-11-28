@@ -17,7 +17,7 @@
  */
 
 import fs from 'node:fs'
-import path from 'node:path'
+import nodePath from 'node:path'
 import os from 'node:os'
 import { getStateDir } from './workspace-state-dir'
 
@@ -27,7 +27,7 @@ type WorkspaceOverrides = {
 }
 
 function overridesPath(): string {
-  return path.join(getStateDir(), 'workspace-overrides.json')
+  return nodePath.join(getStateDir(), 'workspace-overrides.json')
 }
 
 function readOverrides(): WorkspaceOverrides {
@@ -43,7 +43,7 @@ function readOverrides(): WorkspaceOverrides {
 function writeOverrides(next: WorkspaceOverrides): void {
   const file = overridesPath()
   try {
-    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
+    fs.mkdirSync(nodePath.dirname(file), { recursive: true, mode: 0o700 })
     fs.writeFileSync(file, JSON.stringify(next, null, 2), {
       encoding: 'utf-8',
       mode: 0o600,
@@ -57,7 +57,42 @@ function normalizeUrl(u: string): string {
   return u.trim().replace(/\/+$/, '')
 }
 
+function readDashboardTokenFile(filename: string): string {
+  let fd: number | undefined
+  try {
+    if (!process.getuid || !nodePath.isAbsolute(filename)) throw new Error('Unsupported credential file')
+    const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = fs.constants
+    fd = fs.openSync(filename, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+    const file = fs.fstatSync(fd)
+    if (!file.isFile() || file.uid !== process.getuid() || (file.mode & 0o077) !== 0 || file.size > 4096) {
+      throw new Error('Invalid credential file')
+    }
+    const buffer = Buffer.alloc(4097)
+    const bytes = fs.readSync(fd, buffer, 0, buffer.length, null)
+    const token = buffer.subarray(0, bytes).toString('utf8').trim()
+    if (bytes !== file.size || !/^[\x21-\x7e]+$/.test(token)) throw new Error('Invalid credential')
+    return token
+  } catch {
+    console.warn('[gateway] Dashboard token file must be a readable, owner-only regular file containing one bearer token.')
+    return ''
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd)
+  }
+}
+
 const _initialOverrides = readOverrides()
+const configuredDashboardUrl = normalizeUrl(
+  process.env.HERMES_DASHBOARD_URL || process.env.CLAUDE_DASHBOARD_URL || '',
+)
+const dashboardTokenFile = process.env.HERMES_DASHBOARD_TOKEN_FILE?.trim()
+const dashboardTokenEnv = (process.env.HERMES_DASHBOARD_TOKEN || process.env.CLAUDE_DASHBOARD_TOKEN || '').trim()
+const useDeploymentDashboardAuth = Boolean(dashboardTokenFile || (configuredDashboardUrl && dashboardTokenEnv))
+if (dashboardTokenFile && !configuredDashboardUrl) {
+  console.warn('[gateway] Set HERMES_DASHBOARD_URL to use a dashboard token file.')
+}
+const deploymentDashboardToken = !configuredDashboardUrl
+  ? ''
+  : dashboardTokenFile ? readDashboardTokenFile(dashboardTokenFile) : dashboardTokenEnv
 
 export let CLAUDE_API = normalizeUrl(
   _initialOverrides.claudeApiUrl ||
@@ -91,6 +126,7 @@ export function setGatewayUrl(input: string | null | undefined): string {
     )
   }
   writeOverrides(overrides)
+  missingGatewayRoutes.clear()
   // Force reprobe on the next capability check.
   probePromise = null
   lastProbeAt = 0
@@ -115,6 +151,8 @@ export function setDashboardUrl(input: string | null | undefined): string {
   writeOverrides(overrides)
   probePromise = null
   lastProbeAt = 0
+  dashboardTokenCache = ''
+  dashboardTokenPromise = null
   return CLAUDE_DASHBOARD_URL
 }
 
@@ -257,15 +295,14 @@ let lastProbeAt = 0
 let lastLoggedSummary = ''
 let dashboardTokenPromise: Promise<string> | null = null
 let dashboardTokenCache = ''
+const missingGatewayRoutes = new Map<string, number>()
+const MISSING_GATEWAY_ROUTE_TTL_MS = 30 * 60_000
 
 /** Optional bearer token for authenticated gateway endpoints. */
 export const BEARER_TOKEN = process.env.HERMES_API_TOKEN || process.env.CLAUDE_API_TOKEN || ''
 
 /**
- * Dashboard API auth uses the ephemeral session token injected into the
- * dashboard root HTML at startup. Do not reuse gateway bearer tokens here and
- * do not trust a manually copied dashboard token env var — it goes stale every
- * time the dashboard restarts.
+ * The API gateway and dashboard use separate credentials.
  */
 function authHeaders(): Record<string, string> {
   return BEARER_TOKEN ? { Authorization: `Bearer ${BEARER_TOKEN}` } : {}
@@ -281,18 +318,25 @@ export async function fetchDashboardToken(options?: {
 }): Promise<string> {
   const force = options?.force === true
 
+  if (useDeploymentDashboardAuth) {
+    return CLAUDE_DASHBOARD_URL === configuredDashboardUrl ? deploymentDashboardToken : ''
+  }
+
+  const dashboardUrl = CLAUDE_DASHBOARD_URL
+
   if (!force && dashboardTokenCache) return dashboardTokenCache
   if (!force && dashboardTokenPromise) return dashboardTokenPromise
 
-  dashboardTokenPromise = (async () => {
+  const pendingToken = (async () => {
     // Dashboard injects the session token inline on `/` (root), not on
     // `/index.html` which serves the raw Vite-built HTML without the token.
     // When the dashboard requires auth (302 → /auth/login) or the login page
     // is broken (500), return empty string so protected API calls degrade
     // gracefully — the caller already handles 401/non-ok via safeJson.
     try {
-      const res = await fetch(`${CLAUDE_DASHBOARD_URL}/`, {
+      const res = await fetch(`${dashboardUrl}/`, {
         signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+        redirect: 'error',
       })
       if (!res.ok) {
         console.warn(
@@ -308,6 +352,7 @@ export async function fetchDashboardToken(options?: {
         )
         return ''
       }
+      if (CLAUDE_DASHBOARD_URL !== dashboardUrl) return ''
       dashboardTokenCache = token
       return token
     } catch (err) {
@@ -317,11 +362,12 @@ export async function fetchDashboardToken(options?: {
       return ''
     }
   })()
+  dashboardTokenPromise = pendingToken
 
   try {
-    return await dashboardTokenPromise
+    return await pendingToken
   } finally {
-    dashboardTokenPromise = null
+    if (dashboardTokenPromise === pendingToken) dashboardTokenPromise = null
   }
 }
 
@@ -349,6 +395,10 @@ export async function dashboardFetch(
 ): Promise<Response> {
   const requestPath = withDashboardBase(path)
   const method = (init.method || 'GET').toUpperCase()
+  const dashboardUrl = CLAUDE_DASHBOARD_URL
+  const target = new URL(requestPath)
+  const base = new URL(`${dashboardUrl}/`)
+  const isDashboardRequest = target.origin === base.origin && target.pathname.startsWith(base.pathname)
   const doFetch = async (forceToken = false) => {
     const headers = new Headers(init.headers)
     const isProtected =
@@ -361,10 +411,13 @@ export async function dashboardFetch(
       !requestPath.endsWith('/api/dashboard/plugins') &&
       !requestPath.endsWith('/api/dashboard/plugins/rescan')
 
-    if (isProtected && !headers.has('Authorization')) {
+    if (isDashboardRequest && dashboardUrl === CLAUDE_DASHBOARD_URL && isProtected && !headers.has('Authorization')) {
       const auth = await dashboardAuthHeaders({ force: forceToken })
-      for (const [key, value] of Object.entries(auth)) {
-        headers.set(key, value)
+      if (useDeploymentDashboardAuth && dashboardUrl === configuredDashboardUrl && !auth.Authorization) {
+        return Response.json({ error: 'Dashboard credential is unavailable' }, { status: 401 })
+      }
+      if (dashboardUrl === CLAUDE_DASHBOARD_URL) {
+        for (const [key, value] of Object.entries(auth)) headers.set(key, value)
       }
     }
 
@@ -372,11 +425,12 @@ export async function dashboardFetch(
       ...init,
       method,
       headers,
+      ...(headers.has('Authorization') ? { redirect: 'error' as const } : {}),
     })
   }
 
   let res = await doFetch(false)
-  if (res.status === 401) {
+  if (res.status === 401 && isDashboardRequest && dashboardUrl === CLAUDE_DASHBOARD_URL && !useDeploymentDashboardAuth && !new Headers(init.headers).has('Authorization')) {
     dashboardTokenCache = ''
     res = await doFetch(true)
   }
@@ -401,6 +455,23 @@ export async function gatewayFetch(
     if (!headers.has(k)) headers.set(k, v)
   }
   return fetch(url, { ...init, headers })
+}
+
+/** Skip routes this gateway explicitly reported as absent. A resource-level
+ * 404 is only cacheable when the caller can identify the router's response. */
+export async function optionalGatewayFetch(
+  path: string,
+  init: RequestInit = {},
+  route = path,
+  isAbsent: (response: Response) => boolean | Promise<boolean> = (res) => res.status === 404,
+): Promise<Response | null> {
+  const key = `${CLAUDE_API} ${route}`
+  if ((missingGatewayRoutes.get(key) ?? 0) > Date.now()) return null
+  const response = await gatewayFetch(path, init)
+  if (await isAbsent(response)) {
+    missingGatewayRoutes.set(key, Date.now() + MISSING_GATEWAY_ROUTE_TTL_MS)
+  }
+  return response
 }
 
 // ── Probing ───────────────────────────────────────────────────────
@@ -438,7 +509,7 @@ async function probe(path: string): Promise<boolean> {
  */
 async function probeEnhancedChatStream(): Promise<boolean> {
   try {
-    const res = await fetch(`${CLAUDE_API}/api/sessions/__probe__/chat/stream`, {
+    const res = await optionalGatewayFetch('/api/sessions/__probe__/chat/stream', {
       method: 'POST',
       headers: { ...authHeaders(), 'Content-Type': 'application/json' },
       body: '{}',
@@ -448,7 +519,7 @@ async function probeEnhancedChatStream(): Promise<boolean> {
     // gateway 404s, anything in between 404s. Enhanced fork accepts POST
     // and returns either a 4xx structured error (validation) or starts a
     // stream; either way the path is registered.
-    if (res.status === 404 || res.status === 403) return false
+    if (!res || res.status === 404 || res.status === 403) return false
     // 405 = the path exists but POST is wrong. That's still vanilla — no
     // enhanced fork would 405 a POST to its own chat/stream endpoint.
     if (res.status === 405) return false
@@ -528,11 +599,10 @@ async function probeMcp(): Promise<boolean> {
     // fall through to gateway path
   }
   try {
-    const res = await fetch(`${CLAUDE_API}/api/mcp`, {
-      headers: authHeaders(),
+    const res = await optionalGatewayFetch('/api/mcp', {
       signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
     })
-    return await validate(res)
+    return res ? await validate(res) : false
   } catch {
     return false
   }
@@ -592,17 +662,22 @@ async function probeMcpConfigKey(): Promise<boolean> {
 }
 
 async function probeDashboard(): Promise<{ available: boolean; url: string }> {
+  const url = CLAUDE_DASHBOARD_URL
   try {
-    const res = await fetch(`${CLAUDE_DASHBOARD_URL}/api/status`, {
+    const res = await fetch(`${url}/api/status`, {
       signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
     })
-    if (!res.ok) return { available: false, url: CLAUDE_DASHBOARD_URL }
+    if (!res.ok) return { available: false, url }
     const body = (await res.json()) as { version?: string }
-    if (!body.version) return { available: false, url: CLAUDE_DASHBOARD_URL }
-    await fetchDashboardToken().catch(() => '')
-    return { available: true, url: CLAUDE_DASHBOARD_URL }
+    if (!body.version || url !== CLAUDE_DASHBOARD_URL) return { available: false, url }
+    const sessions = await dashboardFetch('/api/sessions?limit=1', {
+      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+    })
+    const available = url === CLAUDE_DASHBOARD_URL && sessions.ok &&
+      (sessions.headers.get('content-type') ?? '').includes('application/json')
+    return { available, url }
   } catch {
-    return { available: false, url: CLAUDE_DASHBOARD_URL }
+    return { available: false, url }
   }
 }
 
@@ -642,21 +717,25 @@ async function probeConductor(dashboardAvailable: boolean): Promise<boolean> {
  * SQLite-backed kanban DB. Mounted by hermes_cli.web_server
  * `_mount_plugin_api_routes()`. See v2.3.0 plan.
  */
-async function probeKanban(dashboardAvailable: boolean): Promise<boolean> {
-  if (!dashboardAvailable) return false
+async function probeKanban(dashboard: DashboardCapabilities['dashboard']): Promise<boolean> {
+  if (dashboard.url !== CLAUDE_DASHBOARD_URL) return false
+  const knownBoard = capabilities.kanban && capabilities.dashboard.url === dashboard.url
+  // Keep the selected dashboard board during an outage. Selecting a fallback
+  // here would send the next read or write to a different store.
+  if (!dashboard.available) return knownBoard
   try {
     const res = await dashboardFetch('/api/plugins/kanban/board', {
       method: 'GET',
       signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
     })
+    if (dashboard.url !== CLAUDE_DASHBOARD_URL) return false
     if (res.status === 404 || res.status === 405) return false
-    // The plugin route is unauthenticated by design (loopback-only), so
-    // 200 is the normal success. Some auth setups may return 401 — still
-    // means the route exists.
-    return true
+    if (res.status === 401 || res.status === 403) return true
+    if (res.ok) return (res.headers.get('content-type') ?? '').includes('application/json')
   } catch {
-    return false
+    // A transport failure is not evidence that the selected board vanished.
   }
+  return dashboard.url === CLAUDE_DASHBOARD_URL && knownBoard
 }
 
 
@@ -834,23 +913,25 @@ export async function probeGateway(options?: {
       health,
       chatCompletions,
       models,
-      legacySessions,
       enhancedChat,
-      legacySkills,
-      legacyConfig,
-      legacyJobs,
       dashboard,
     ] = await Promise.all([
       probe('/health'),
       probeChatCompletions(),
       probe('/v1/models'),
-      probe('/api/sessions'),
       probeEnhancedChatStream(),
-      probe('/api/skills'),
-      probe('/api/config'),
-      probe('/api/jobs'),
       probeDashboard(),
     ])
+    const [legacySessions, legacySkills, legacyConfig, legacyJobs] = dashboard.available
+      ? [false, false, false, false]
+      : await Promise.all(['/api/sessions', '/api/skills', '/api/config', '/api/jobs'].map(async (path) => {
+          try {
+            const res = await optionalGatewayFetch(path, { signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) })
+            return res !== null && res.status !== 404 && res.status !== 403
+          } catch {
+            return false
+          }
+        }))
 
     // Strict MCP probe runs after dashboard probe so dashboard token
     // resolution (in-page HTML scrape fallback) has had a chance to populate
@@ -859,7 +940,7 @@ export async function probeGateway(options?: {
 
     // Conductor probe runs after dashboard probe.
     const conductor = await probeConductor(dashboard.available)
-    const kanban = await probeKanban(dashboard.available)
+    const kanban = await probeKanban(dashboard)
 
     // Phase 1.5 fallback: when native /api/mcp is missing but the dashboard
     // exposes `config.mcp_servers` AND we are loopback-only, allow a config
@@ -920,6 +1001,7 @@ export async function ensureGatewayProbed(): Promise<GatewayCapabilities> {
  * (for example after a docker compose restart). See #275.
  */
 export async function forceReprobeGateway(): Promise<GatewayCapabilities> {
+  missingGatewayRoutes.clear()
   return probeGateway({ force: true })
 }
 

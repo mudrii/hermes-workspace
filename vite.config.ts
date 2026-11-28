@@ -87,7 +87,8 @@ async function isClaudeAgentHealthy(port = 8642): Promise<boolean> {
 }
 
 const config = defineConfig(({ mode, command }) => {
-  const env = loadEnv(mode, process.cwd(), '')
+  const isTest = mode === 'test'
+  const env = isTest ? {} : loadEnv(mode, process.cwd(), '')
   // Bridge loadEnv into process.env for server-side SSR runtime code that
   // reads env vars directly from process.env (e.g. getBearerToken() in
   // openai-compat-api.ts reads process.env.HERMES_API_TOKEN). Without this,
@@ -414,12 +415,12 @@ const config = defineConfig(({ mode, command }) => {
 
   // Allow access from Tailscale, LAN, or custom domains via env var
   // e.g. CLAUDE_ALLOWED_HOSTS=my-server.tail1234.ts.net,192.168.1.50
-  const _allowedHosts: string[] | true = env.CLAUDE_ALLOWED_HOSTS?.trim()
+  const allowedHosts = env.CLAUDE_ALLOWED_HOSTS?.trim()
     ? env
         .CLAUDE_ALLOWED_HOSTS!.split(',')
         .map((h) => h.trim())
         .filter(Boolean)
-    : ['.ts.net'] // allow all Tailscale hostnames by default
+    : []
   let proxyTarget = 'http://127.0.0.1:18789'
 
   try {
@@ -432,7 +433,9 @@ const config = defineConfig(({ mode, command }) => {
   }
 
   return {
+    envDir: isTest ? false : undefined,
     test: {
+      setupFiles: ['./vitest.setup.ts'],
       exclude: [
         '**/node_modules/**',
         '**/dist/**',
@@ -495,7 +498,7 @@ const config = defineConfig(({ mode, command }) => {
         'Cross-Origin-Embedder-Policy': 'credentialless',
       },
       // Force IPv4 — 'localhost' resolves to ::1 (IPv6) on Windows, breaking connectivity
-      host: '0.0.0.0',
+      host: '127.0.0.1',
       // Port precedence:
       //   1. --port CLI flag (wins, but we no longer hardcode it in package.json)
       //   2. $PORT env var (for containers, reverse proxies, WhatsApp bridge collisions, etc. — see #96)
@@ -505,7 +508,7 @@ const config = defineConfig(({ mode, command }) => {
       // of silently hopping to 3001+ so launchctl/service health matches the
       // actual listening socket.
       strictPort: true,
-      allowedHosts: true,
+      allowedHosts,
       watch: {
         ignored: [
           // NOTE: the generated TanStack route tree must NOT be added to this
@@ -706,7 +709,7 @@ const config = defineConfig(({ mode, command }) => {
           // Skip when launchd manages the gateway (HERMES_WORKSPACE_AUTO_START_AGENT=false)
           // to avoid SIGTERM cycle on close that nukes the launchd-managed process.
           const autoStartAgent =
-            process.env.HERMES_WORKSPACE_AUTO_START_AGENT !== 'false'
+            !isTest && process.env.HERMES_WORKSPACE_AUTO_START_AGENT !== 'false'
           if (command === 'serve' && autoStartAgent) {
             void startClaudeAgent()
           }

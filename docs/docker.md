@@ -43,8 +43,10 @@ In `.env`:
 HERMES_API_URL=http://<agent-host-or-service>:8642
 HERMES_API_TOKEN=<the same value as API_SERVER_KEY>
 HERMES_DASHBOARD_URL=http://<agent-host-or-service>:9119
-HERMES_DASHBOARD_TOKEN=<same key, or set CLAUDE_DASHBOARD_TOKEN>
+HERMES_DASHBOARD_TOKEN=<deployment token accepted by the dashboard>
 ```
+
+The dashboard credential and `API_SERVER_KEY` authenticate different services. Provision a dashboard deployment token on the Agent when using token auth. See [Dashboard Webapp setup](dashboard-service.md#gateway-webapp).
 
 Inside docker compose on the same host, `<agent-host-or-service>` is the service name from your compose file (e.g. `hermes-agent`). On a Synology NAS with a separate workspace stack, it's the LAN IP (e.g. `192.168.1.78`).
 

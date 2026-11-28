@@ -1,4 +1,7 @@
 import path from 'node:path'
+import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import type fsModule from 'node:fs'
+import type osModule from 'node:os'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { existsSync, readFileSync, writeFileSync, mkdirSync } = vi.hoisted(() => ({
@@ -8,13 +11,11 @@ const { existsSync, readFileSync, writeFileSync, mkdirSync } = vi.hoisted(() => 
   mkdirSync: vi.fn().mockImplementation(() => {}),
 }))
 
-vi.mock('node:fs', () => ({
-  default: { existsSync, readFileSync, writeFileSync, mkdirSync },
-  existsSync,
-  readFileSync,
-  writeFileSync,
-  mkdirSync,
-}))
+vi.mock('node:fs', async (importOriginal) => {
+  const fs = await importOriginal<typeof fsModule & { default: typeof fsModule }>()
+  const overrides = { existsSync, readFileSync, writeFileSync, mkdirSync }
+  return { ...fs, ...overrides, default: { ...fs, ...overrides } }
+})
 
 const { homedir } = vi.hoisted(() => ({
   homedir: vi.fn().mockReturnValue('/home/testuser'),
@@ -41,6 +42,7 @@ beforeEach(() => {
   delete process.env.CLAUDE_DASHBOARD_URL
   delete process.env.HERMES_DASHBOARD_URL
   delete process.env.HERMES_DASHBOARD_TOKEN
+  delete process.env.HERMES_DASHBOARD_TOKEN_FILE
   delete process.env.CLAUDE_DASHBOARD_TOKEN
   delete process.env.HOST
 })
@@ -201,6 +203,74 @@ describe('gateway-capabilities', () => {
       expect(fetchMock.mock.calls.some(([url]) => url === 'http://127.0.0.1:9119/')).toBe(true)
     })
 
+    it('uses a configured deployment token only for its dashboard and reports rejected credentials', async () => {
+      process.env.HERMES_DASHBOARD_URL = 'http://127.0.0.1:9120'
+      process.env.HERMES_DASHBOARD_TOKEN = 'deployment-token'
+      fetchMock.mockImplementation((url: string) => {
+        if (url.endsWith('/api/status')) return Response.json({ version: '0.23.5' })
+        return new Response(null, { status: 401 })
+      })
+
+      const mod = await loadMod()
+      expect((await mod.probeGateway({ force: true })).dashboard.available).toBe(false)
+      const calls = fetchMock.mock.calls.filter(([url]) => url === 'http://127.0.0.1:9120/api/sessions?limit=1')
+      expect(calls).toHaveLength(1)
+      expect(new Headers(calls[0][1].headers).get('Authorization')).toBe('Bearer deployment-token')
+      expect(calls[0][1].redirect).toBe('error')
+      expect(fetchMock.mock.calls.some(([url]) => url === 'http://127.0.0.1:9120/')).toBe(false)
+
+      await mod.dashboardFetch('https://other.test/api/sessions')
+      expect(new Headers(fetchMock.mock.lastCall?.[1].headers).has('Authorization')).toBe(false)
+
+      mod.setDashboardUrl('http://127.0.0.1:9119')
+      await mod.dashboardFetch('/api/profiles')
+      expect(fetchMock.mock.lastCall?.[0]).toBe('http://127.0.0.1:9119/api/profiles')
+      expect(new Headers(fetchMock.mock.lastCall?.[1].headers).has('Authorization')).toBe(false)
+    })
+
+    it.skipIf(process.platform === 'win32')('reads an owner-only deployment token file and fails closed when invalid', async () => {
+      const { tmpdir } = await vi.importActual<typeof osModule>('node:os')
+      const dir = await mkdtemp(path.join(tmpdir(), 'workspace-dashboard-test-'))
+      const tokenFile = path.join(dir, 'dashboard.token')
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      try {
+        process.env.HERMES_DASHBOARD_URL = 'http://127.0.0.1:9120'
+        process.env.HERMES_DASHBOARD_TOKEN_FILE = tokenFile
+        process.env.HERMES_DASHBOARD_TOKEN = 'less-preferred-token'
+        fetchMock.mockImplementation((url: string) => {
+          if (url.endsWith('/api/status')) return Response.json({ version: '0.23.5' })
+          return new Response(null, { status: 401 })
+        })
+
+        await writeFile(tokenFile, 'file-token\n', { mode: 0o600 })
+        let mod = await loadMod()
+        await expect(mod.dashboardAuthHeaders()).resolves.toEqual({ Authorization: 'Bearer file-token' })
+        await mod.probeGateway()
+
+        await chmod(tokenFile, 0o644)
+        mod = await loadMod()
+        await expect(mod.dashboardAuthHeaders()).resolves.toEqual({})
+        await mod.probeGateway()
+
+        await chmod(tokenFile, 0o600)
+        await writeFile(tokenFile, 'invalid token\n', { mode: 0o600 })
+        mod = await loadMod()
+        await expect(mod.dashboardAuthHeaders()).resolves.toEqual({})
+        await mod.probeGateway()
+
+        await rm(tokenFile)
+        mod = await loadMod()
+        await expect(mod.dashboardAuthHeaders()).resolves.toEqual({})
+        await mod.probeGateway()
+        expect((await mod.dashboardFetch('/api/config')).status).toBe(401)
+        expect(fetchMock.mock.calls.some(([url]) => url === 'http://127.0.0.1:9120/api/config')).toBe(false)
+        expect(fetchMock.mock.calls.some(([url]) => url === 'http://127.0.0.1:9120/')).toBe(false)
+      } finally {
+        warn.mockRestore()
+        await rm(dir, { recursive: true, force: true })
+      }
+    })
+
     it('returns an empty token instead of throwing when dashboard root fails', async () => {
       fetchMock.mockResolvedValue({
         ok: false,
@@ -318,6 +388,83 @@ describe('gateway-capabilities', () => {
     const caps = await mod.probeGateway({ force: true })
 
     expect(caps.conductor).toBe(true)
+  })
+
+  it('rechecks backend health without repeating absent legacy routes until reconnect', async () => {
+    const api = 'http://gateway.test'
+    const dashboard = 'http://dashboard.test'
+    process.env.HERMES_API_URL = api
+    process.env.HERMES_DASHBOARD_URL = dashboard
+    process.env.HERMES_DASHBOARD_TOKEN = 'deployment-token'
+    fetchMock.mockImplementation((url: string) => {
+      if (url === `${dashboard}/api/status`) return Response.json({ version: '0.23.5' })
+      if (url === `${dashboard}/api/sessions?limit=1`) return Response.json({ sessions: [] })
+      if (url === `${api}/v1/chat/completions`) return new Response(null, { status: 405 })
+      if (url === `${api}/health` || url === `${api}/v1/models`) return Response.json({})
+      return new Response('404: Not Found', { status: 404 })
+    })
+
+    const mod = await loadMod()
+    await mod.probeGateway({ force: true })
+    await mod.probeGateway({ force: true })
+    const requested = (url: string) => fetchMock.mock.calls.filter(([value]) => value === url).length
+    expect(requested(`${api}/health`)).toBeGreaterThanOrEqual(2)
+    expect(requested(`${api}/api/skills`)).toBe(0)
+    expect(requested(`${api}/api/config`)).toBe(0)
+    expect(requested(`${api}/api/mcp`)).toBe(1)
+    expect(requested(`${api}/api/sessions/__probe__/chat/stream`)).toBe(1)
+    await mod.forceReprobeGateway()
+    expect(requested(`${api}/api/sessions/__probe__/chat/stream`)).toBe(2)
+  })
+
+  it('keeps a known Kanban board through failed capability probes', async () => {
+    const dashboard = 'http://dashboard.test'
+    process.env.HERMES_API_URL = 'http://gateway.test'
+    process.env.HERMES_DASHBOARD_URL = dashboard
+    process.env.HERMES_DASHBOARD_TOKEN = 'deployment-token'
+    let dashboardOnline = true
+    let boardResponse: Response | Error = Response.json({ columns: [] })
+    fetchMock.mockImplementation((url: string) => {
+      if (url === `${dashboard}/api/status`) {
+        return dashboardOnline
+          ? Response.json({ version: '0.23.5' })
+          : new Response(null, { status: 503 })
+      }
+      if (url === `${dashboard}/api/sessions?limit=1`) return Response.json({ sessions: [] })
+      if (url === `${dashboard}/api/plugins/kanban/board`) {
+        if (boardResponse instanceof Error) throw boardResponse
+        return boardResponse
+      }
+      return new Response(null, { status: 404 })
+    })
+
+    const mod = await loadMod()
+    expect((await mod.probeGateway({ force: true })).kanban).toBe(true)
+    boardResponse = new DOMException('Timed out', 'TimeoutError')
+    expect((await mod.probeGateway({ force: true })).kanban).toBe(true)
+    dashboardOnline = false
+    expect((await mod.probeGateway({ force: true })).kanban).toBe(true)
+    dashboardOnline = true
+    boardResponse = new Response(null, { status: 404 })
+    expect((await mod.probeGateway({ force: true })).kanban).toBe(false)
+  })
+
+  it('distinguishes an absent runtime route from a missing session', async () => {
+    process.env.HERMES_API_URL = 'http://gateway.test'
+    process.env.HERMES_DASHBOARD_URL = 'http://dashboard.test'
+    fetchMock.mockImplementation((url: string) => {
+      if (url.endsWith('/missing/runtime')) {
+        return Response.json({ error: 'Session not found' }, { status: 404 })
+      }
+      return new Response('404: Not Found', { status: 404 })
+    })
+    const mod = await loadMod()
+    const route = '/api/sessions/:id/runtime'
+    const isRouterNotFound = async (res: Response) => res.status === 404 && (await res.text()) === '404: Not Found'
+    await mod.optionalGatewayFetch('/api/sessions/missing/runtime', {}, route, isRouterNotFound)
+    await mod.optionalGatewayFetch('/api/sessions/main/runtime', {}, route, isRouterNotFound)
+    expect(await mod.optionalGatewayFetch('/api/sessions/main/runtime', {}, route, isRouterNotFound)).toBeNull()
+    expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/runtime'))).toHaveLength(2)
   })
 
   describe('isLocalhostDeployment', () => {

@@ -1,14 +1,21 @@
 /** @vitest-environment jsdom */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type {} from 'vitest/jsdom'
 import { SHORTCUTS, shouldToggleKeyboardHelp } from './keyboard-shortcuts-overlay'
 import { DEFAULT_HERMESWORLD_SETTINGS, loadHermesWorldSettings, saveHermesWorldSettings } from './hermesworld-settings'
 
 beforeEach(() => {
-  window.localStorage.clear()
+  // Exercise browser storage even when Node provides its own global.
+  jsdom.window.localStorage.clear()
+  vi.stubGlobal('localStorage', jsdom.window.localStorage)
   document.documentElement.style.removeProperty('--hermesworld-ui-scale')
   document.documentElement.style.removeProperty('--hermesworld-hud-opacity')
   document.documentElement.style.removeProperty('--hw-flash-rate')
   document.documentElement.className = ''
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
 })
 
 describe('HermesWorld keyboard shortcut handling', () => {

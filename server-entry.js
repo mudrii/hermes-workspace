@@ -199,6 +199,19 @@ async function tryServeStatic(req, res) {
 }
 
 async function requestHandler(req, res) {
+  if (
+    (req.method === 'GET' || req.method === 'HEAD') &&
+    req.url?.split('?')[0] === '/api/healthcheck'
+  ) {
+    res.writeHead(200, {
+      ...ALWAYS_HEADERS,
+      'Content-Type': 'application/json',
+      'Cache-Control': 'no-store',
+    })
+    res.end(req.method === 'GET' ? '{"ok":true}' : undefined)
+    return
+  }
+
   // Try static files first (client assets)
   if (req.method === 'GET' || req.method === 'HEAD') {
     const served = await tryServeStatic(req, res)
@@ -254,6 +267,9 @@ async function requestHandler(req, res) {
     // header (set above in tryServeStatic) and are unaffected here
     // because static assets short-circuit before this branch.
     const reqPathname = new URL(request.url).pathname
+    if (response.status >= 500) {
+      console.error(`[workspace] ${request.method} ${reqPathname} returned HTTP ${response.status}`)
+    }
     if (reqPathname.startsWith('/api/')) {
       headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, private'
       headers['Pragma'] = 'no-cache'
@@ -281,7 +297,7 @@ async function requestHandler(req, res) {
       res.end(text)
     }
   } catch (err) {
-    console.error('Request error:', err)
+    console.error(`[workspace] ${request.method} ${url.pathname} failed:`, err)
     res.writeHead(500)
     res.end('Internal Server Error')
   }

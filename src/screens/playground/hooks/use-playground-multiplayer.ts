@@ -167,17 +167,14 @@ export function usePlaygroundMultiplayer({
   // Open WebSocket transport. URL precedence:
   //   1. window.__HERMES_PLAYGROUND_WS_URL (runtime override; survives stale bundles)
   //   2. VITE_PLAYGROUND_WS_URL (build-time env)
-  //   3. Hardcoded public hub fallback (so shipping the public Cloudflare hub
-  //      always Just Works even if the .env didn't propagate to the dev bundle)
   useEffect(() => {
     if (typeof window === 'undefined') return
     const url =
       (window as any).__HERMES_PLAYGROUND_WS_URL ||
-      ((import.meta as any).env?.VITE_PLAYGROUND_WS_URL as string | undefined) ||
-      'wss://hermes-playground-ws.myaurora-agi.workers.dev/playground'
+      ((import.meta as any).env?.VITE_PLAYGROUND_WS_URL as string | undefined)
+    if (!url) return
     // eslint-disable-next-line no-console
     console.log('[Hermes MP] connecting to WS:', url)
-    if (!url) return
     let ws: WebSocket | null = null
     let stop = false
     let retry = 0
@@ -376,8 +373,8 @@ export function usePlaygroundMultiplayer({
     if (typeof window === 'undefined') return
     const baseUrl =
       (window as any).__HERMES_PLAYGROUND_HTTP_URL ||
-      ((import.meta as any).env?.VITE_PLAYGROUND_STATS_URL as string | undefined)?.replace(/\/stats$/, '') ||
-      'https://hermes-playground-ws.myaurora-agi.workers.dev'
+      ((import.meta as any).env?.VITE_PLAYGROUND_STATS_URL as string | undefined)?.replace(/\/stats$/, '')
+    if (!baseUrl) return
     let stop = false
     let lastChatTs = 0
     const tick = async () => {
@@ -462,8 +459,8 @@ export function usePlaygroundMultiplayer({
     if (!trimmed) return
     const baseUrl =
       (window as any).__HERMES_PLAYGROUND_HTTP_URL ||
-      ((import.meta as any).env?.VITE_PLAYGROUND_STATS_URL as string | undefined)?.replace(/\/stats$/, '') ||
-      'https://hermes-playground-ws.myaurora-agi.workers.dev'
+      ((import.meta as any).env?.VITE_PLAYGROUND_STATS_URL as string | undefined)?.replace(/\/stats$/, '')
+    if (!baseUrl) return
     fetch(`${baseUrl}/chat`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },

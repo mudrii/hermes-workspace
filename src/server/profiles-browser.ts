@@ -3,6 +3,13 @@ import os from 'node:os'
 import path from 'node:path'
 import YAML from 'yaml'
 
+export class ProfileNotFoundError extends Error {
+  constructor() {
+    super('Profile not found')
+    this.name = 'ProfileNotFoundError'
+  }
+}
+
 export type ProfileSummary = {
   name: string
   path: string
@@ -193,34 +200,19 @@ function extractSystemPrompt(
 // Dashboard API fallback for split-host deployments
 // ---------------------------------------------------------------------------
 
-function getDashboardUrl(): string | undefined {
-  const url = process.env.HERMES_DASHBOARD_URL?.trim()
-  return url || undefined
-}
-
-function getDashboardToken(): string | undefined {
-  return (
-    process.env.HERMES_API_TOKEN?.trim() ||
-    process.env.CLAUDE_API_TOKEN?.trim() ||
-    process.env.CLAUDE_DASHBOARD_TOKEN?.trim() ||
-    undefined
-  )
+function hasConfiguredDashboard(): boolean {
+  return Boolean(process.env.HERMES_DASHBOARD_URL?.trim() || process.env.CLAUDE_DASHBOARD_URL?.trim())
 }
 
 async function fetchDashboardProfiles(): Promise<{
   profiles: Array<ProfileSummary>
   activeProfile: string
 } | null> {
-  const dashboardUrl = getDashboardUrl()
-  if (!dashboardUrl) return null
+  if (!hasConfiguredDashboard()) return null
 
   try {
-    const token = getDashboardToken()
-    const headers: Record<string, string> = {}
-    if (token) headers['Authorization'] = `Bearer ${token}`
-
-    const response = await fetch(`${dashboardUrl}/api/profiles`, {
-      headers,
+    const { dashboardFetch } = await import('./gateway-capabilities')
+    const response = await dashboardFetch('/api/profiles', {
       signal: AbortSignal.timeout(5000),
     })
     if (!response.ok) return null
@@ -311,54 +303,46 @@ export async function readProfileWithFallback(
   }
 
   // Filesystem miss — try dashboard API for split-host deployments
-  const dashboardUrl = getDashboardUrl()
-  if (dashboardUrl) {
-    try {
-      const token = getDashboardToken()
-      const headers: Record<string, string> = {}
-      if (token) headers['Authorization'] = `Bearer ${token}`
+  if (hasConfiguredDashboard()) {
+    const { dashboardFetch } = await import('./gateway-capabilities')
+    const response = await dashboardFetch('/api/profiles', {
+      signal: AbortSignal.timeout(5000),
+    }).catch(() => null)
+    if (!response?.ok) throw new Error('Failed to read profiles from the Hermes dashboard')
 
-      const response = await fetch(`${dashboardUrl}/api/profiles`, {
-        headers,
-        signal: AbortSignal.timeout(5000),
-      })
-      if (response.ok) {
-        const data = (await response.json()) as {
-          profiles?: Array<{
-            name: string
-            model?: string
-            provider?: string
-            description?: string
-            is_default?: boolean
-          }>
-        }
-        const match = data.profiles?.find(
-          (p) => p.name === normalized || (normalized === 'default' && p.is_default),
-        )
-        if (match) {
-          const active = getActiveProfileName()
-          return {
-            name: match.name,
-            path: match.is_default
-              ? getClaudeRoot()
-              : path.join(getProfilesRoot(), match.name),
-            active: match.name === active,
-            config: {
-              ...(match.model ? { model: match.model } : {}),
-              ...(match.provider ? { provider: match.provider } : {}),
-            },
-            description: match.description || '',
-            systemPrompt: '',
-            hasEnv: false,
-          }
-        }
+    const dashboard = (await response.json().catch(() => null)) as {
+      profiles?: Array<{
+        name: string
+        model?: string
+        provider?: string
+        description?: string
+        is_default?: boolean
+      }>
+    } | null
+    if (!Array.isArray(dashboard?.profiles)) {
+      throw new Error('Hermes dashboard returned an invalid profile list')
+    }
+
+    const match = dashboard.profiles.find(
+      (profile) => profile.name === normalized || (normalized === 'default' && profile.is_default),
+    )
+    if (match) {
+      return {
+        name: match.name,
+        path: match.is_default ? getClaudeRoot() : path.join(getProfilesRoot(), match.name),
+        active: match.name === getActiveProfileName(),
+        config: {
+          ...(match.model ? { model: match.model } : {}),
+          ...(match.provider ? { provider: match.provider } : {}),
+        },
+        description: match.description || '',
+        systemPrompt: '',
+        hasEnv: false,
       }
-    } catch {
-      // Dashboard unreachable — fall through to error
     }
   }
 
-  throw new Error('Profile not found')
+  throw new ProfileNotFoundError()
 }
 
 export function getActiveProfileName(): string {
@@ -503,7 +487,7 @@ export function readProfile(name: string): ProfileDetail {
     normalized === 'default'
       ? getClaudeRoot()
       : path.join(getProfilesRoot(), validateProfileName(normalized))
-  if (!fs.existsSync(profilePath)) throw new Error('Profile not found')
+  if (!fs.existsSync(profilePath)) throw new ProfileNotFoundError()
   const configPath = path.join(profilePath, 'config.yaml')
   const envPath = path.join(profilePath, '.env')
   const sessionsDir = path.join(profilePath, 'sessions')
