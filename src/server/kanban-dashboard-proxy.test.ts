@@ -26,7 +26,7 @@ afterEach(() => {
 })
 
 async function loadProxy() {
-  fetchMock.mockImplementation(async () => new Response(null, { status: 503 }))
+  fetchMock.mockImplementation(() => Promise.resolve(new Response(null, { status: 503 })))
   const { probeGateway } = await import('./gateway-capabilities')
   await probeGateway()
   fetchMock.mockReset()

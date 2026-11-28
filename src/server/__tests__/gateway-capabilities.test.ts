@@ -1,8 +1,8 @@
 import path from 'node:path'
 import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type fsModule from 'node:fs'
 import type osModule from 'node:os'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { existsSync, readFileSync, writeFileSync, mkdirSync } = vi.hoisted(() => ({
   existsSync: vi.fn().mockReturnValue(false),

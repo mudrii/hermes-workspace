@@ -101,11 +101,11 @@ function normalizeAssigneePayload(payload: unknown, humanReviewer: string | null
 }
 
 async function fetchJson(
-  path: string,
+  endpoint: string,
   fetchResponse: (path: string, init: RequestInit) => Promise<Response | null>,
 ): Promise<unknown | null> {
   try {
-    const res = await fetchResponse(path, {
+    const res = await fetchResponse(endpoint, {
       signal: AbortSignal.timeout(2000),
     })
     if (!res?.ok) return null
