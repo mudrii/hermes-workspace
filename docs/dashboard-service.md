@@ -32,6 +32,10 @@ The ControlSuite-compatible `GET /api/session-history` returns HTTP 404 when the
 
 The Workspace Kanban API requires a session when password protection is enabled. Board and task requests use the configured dashboard URL, follow the same credential policy as other dashboard APIs, and reject redirects. Board reads have a 10-second deadline. A timed-out read returns HTTP 504.
 
+If a capability refresh fails temporarily, Workspace retains the selected dashboard board. Changing the dashboard or receiving a confirmed missing board endpoint can change the selected backend.
+
+Use `GET /api/healthcheck` for process liveness. It returns `200` and `{"ok":true}` without signing in. Use the authenticated `/api/gateway-status` endpoint to verify downstream connectivity. Workspace unit tests use mocked network requests and leave the production `.env` unloaded.
+
 For a legacy standalone dashboard, leave both dashboard token settings unset. Workspace uses the temporary credential the standalone dashboard embeds in its root HTML. A loopback Kanban plugin that accepts requests without a credential remains supported.
 
 ## Install
