@@ -35,6 +35,7 @@ overrides:
   '@humanfs/node': ^0.16.8
   '@xmldom/xmldom@^0.8.0': ^0.8.15
   minimatch@>=7 <11.0.1: ^11.0.10
+  minimatch@^11: ^11.0.10
   esbuild@>=0.27.3 <0.28.1: ^0.28.2
 
 importers:

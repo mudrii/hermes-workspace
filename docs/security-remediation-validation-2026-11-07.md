@@ -6,7 +6,7 @@ Merged official `main` at `f7f64a96` (the one-time Aurora notice card) into `mai
 
 A frozen install, the production build, and all 786 tests pass. The service was restarted against Hermes Agent v1.0.0. It reports `zero-fork` mode with `missing=[]`, and unauthenticated gateway-status and config requests return HTTP 401.
 
-Override review: each override was removed in turn and the lockfile was resolved fresh, then compared with the full set. Only `dompurify` (production, high), `katex` (production, low) and `minimatch@>=7 <11.0.1` (development, moderate) still change the audit. The `extract-zip` override was removed because nothing in the dependency tree uses it. The exact `minimatch@^11` pin was removed because it held the package below the newest safe release. The remaining overrides resolve to the same versions as a fresh install and are kept as security floors.
+Override review: each override was removed in turn and the lockfile was resolved fresh, then compared with the full set. Only `dompurify` (production, high), `katex` (production, low) and `minimatch@>=7 <11.0.1` (development, moderate) still change the audit. The `extract-zip` override was removed because nothing in the dependency tree uses it. The exact `minimatch@^11` pin became a `^11.0.10` floor, so the vulnerable 11.0.1–11.0.9 window stays blocked while newer safe releases can resolve. The remaining overrides resolve to the same versions as a fresh install and are kept as security floors.
 
 ## Follow-up — 2026-11-28
 
