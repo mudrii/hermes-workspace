@@ -20,7 +20,7 @@ export HERMES_API_TOKEN=...
 
 ### Gateway Webapp
 
-If Hermes Agent serves dashboard APIs on its Gateway Webapp, point `HERMES_DASHBOARD_URL` at that listener. For example, a same-host Webapp commonly listens at `http://127.0.0.1:9120`. Keep `HERMES_API_TOKEN` configured separately for the API server.
+Run `hermes webapp --status` to find the Gateway Webapp listener. If it serves the dashboard APIs, point `HERMES_DASHBOARD_URL` at that listener. A same-host Webapp commonly listens at `http://127.0.0.1:9120`. Keep `HERMES_API_URL` pointed at the API server (commonly `http://127.0.0.1:8642`) and configure `HERMES_API_TOKEN` for that server.
 
 On macOS/Linux, set `HERMES_DASHBOARD_TOKEN_FILE` to the absolute path of an owner-only regular file containing a credential provisioned on the Agent. For the private loopback Webapp credential, Agent's `HERMES_WEBAPP_LOCAL_API_TOKEN_FILE` and Workspace's `HERMES_DASHBOARD_TOKEN_FILE` can point to the same `0600` file. A missing, unreadable, or malformed file leaves protected dashboard calls unauthorized. Workspace reads it once at startup, so restart Workspace after rotating it. To supply the credential from an existing secret manager instead, set `HERMES_DASHBOARD_TOKEN` in Workspace's server environment and leave the file setting unset.
 
@@ -34,7 +34,7 @@ The Workspace Kanban API requires a session when password protection is enabled.
 
 If a capability refresh fails temporarily, Workspace retains the selected dashboard board. Changing the dashboard or receiving a confirmed missing board endpoint can change the selected backend.
 
-Use `GET /api/healthcheck` for process liveness. It returns `200` and `{"ok":true}` without signing in. Use the authenticated `/api/gateway-status` endpoint to verify downstream connectivity. Workspace unit tests use mocked network requests and leave the production `.env` unloaded.
+After an Agent or Workspace upgrade, use `GET /api/healthcheck` for process liveness. It returns `200` and `{"ok":true}` without signing in. After signing in, check `/api/gateway-status` and open Sessions, Skills, and Settings to verify the protected dashboard APIs. Workspace unit tests use mocked network requests and leave the production `.env` unloaded.
 
 For a legacy standalone dashboard, leave both dashboard token settings unset. Workspace uses the temporary credential the standalone dashboard embeds in its root HTML. A loopback Kanban plugin that accepts requests without a credential remains supported.
 
@@ -79,7 +79,7 @@ tail -f logs/hermes-workspace.out.log logs/hermes-workspace.err.log
 Direct Node remains the standard for deployments that already manage their logs. If your Hermes Agent checkout includes `hermes_cli/stderr_timestamp.py` with `--rotate` and `--stdout-log`, a custom launchd service can use the wrapper to timestamp and rotate both Node output streams. Put each argument below in its own `ProgramArguments` string and substitute absolute paths.
 
 ```bash
-/absolute/hermes-agent/venv/bin/python /absolute/hermes-agent/hermes_cli/stderr_timestamp.py \
+/absolute/hermes-agent/.hermes/bin/hermes --run-module hermes_cli.stderr_timestamp \
   --rotate \
   --error-log /absolute/workspace/logs/workspace.error.log \
   --stdout-log /absolute/workspace/logs/workspace.log \
