@@ -134,13 +134,16 @@ export function RouterChat({
     }
   }, [mode, selectedId, assignments.length, prompt])
 
+  const activeRoomIds = roomIds.filter((id) => members.some((member) => member.id === id))
+
+  const broadcastIds = roomIds.length ? activeRoomIds : members.map((member) => member.id)
   if (!open) {
     if (!showClosedDock || !onOpen) return null
 
     const targetLabel = selectedId
       ? selectedId
       : roomIds.length
-        ? `${roomIds.length} in room`
+        ? `${activeRoomIds.length} in room`
         : `${members.length} workers`
 
     return (
@@ -223,7 +226,7 @@ export function RouterChat({
         },
       ]
     } else {
-      const targets = roomIds.length > 0 ? roomIds : members.map((m) => m.id)
+      const targets = broadcastIds
       plan = targets.map((id) => ({
         workerId: id,
         task: prompt.trim(),
@@ -375,7 +378,7 @@ export function RouterChat({
                     ? 'auto-route by role'
                     : mode === 'manual'
                       ? `→ ${selectedId ?? 'no target'}`
-                      : `broadcast to ${roomIds.length || members.length}`}`}
+                      : `broadcast to ${broadcastIds.length}`}`}
                 </div>
               )}
               <div className="flex items-center gap-2">
@@ -395,6 +398,7 @@ export function RouterChat({
                     dispatching ||
                     decomposing ||
                     !prompt.trim() ||
+                    (mode === 'broadcast' && broadcastIds.length === 0) ||
                     (mode === 'manual' && !selectedId)
                   }
                   className={cn(
@@ -415,7 +419,7 @@ export function RouterChat({
                     : mode === 'manual'
                       ? `Send to ${selectedId ?? '—'}`
                       : mode === 'broadcast'
-                        ? `Broadcast to ${roomIds.length || members.length}`
+                        ? `Broadcast to ${broadcastIds.length}`
                         : 'Route mission'}
                 </button>
               </div>

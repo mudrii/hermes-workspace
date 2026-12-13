@@ -126,7 +126,7 @@ export function setGatewayUrl(input: string | null | undefined): string {
     )
   }
   writeOverrides(overrides)
-  missingGatewayRoutes.clear()
+  missingGatewayRoutes = new Map()
   // Force reprobe on the next capability check.
   probePromise = null
   lastProbeAt = 0
@@ -295,7 +295,7 @@ let lastProbeAt = 0
 let lastLoggedSummary = ''
 let dashboardTokenPromise: Promise<string> | null = null
 let dashboardTokenCache = ''
-const missingGatewayRoutes = new Map<string, number>()
+let missingGatewayRoutes = new Map<string, number>()
 const MISSING_GATEWAY_ROUTE_TTL_MS = 30 * 60_000
 
 /** Optional bearer token for authenticated gateway endpoints. */
@@ -465,11 +465,18 @@ export async function optionalGatewayFetch(
   route = path,
   isAbsent: (response: Response) => boolean | Promise<boolean> = (res) => res.status === 404,
 ): Promise<Response | null> {
-  const key = `${CLAUDE_API} ${route}`
-  if ((missingGatewayRoutes.get(key) ?? 0) > Date.now()) return null
+  const method = init.method ?? 'GET'
+  // Match fetch's normalization while preserving case-sensitive extension methods.
+  const cacheMethod = /^(DELETE|GET|HEAD|OPTIONS|POST|PUT)$/i.test(method)
+    ? method.toUpperCase()
+    : method
+  const key = `${CLAUDE_API} ${cacheMethod} ${route}`
+  // In-flight requests only update the cache that was current when they started.
+  const cache = missingGatewayRoutes
+  if ((cache.get(key) ?? 0) > Date.now()) return null
   const response = await gatewayFetch(path, init)
   if (await isAbsent(response)) {
-    missingGatewayRoutes.set(key, Date.now() + MISSING_GATEWAY_ROUTE_TTL_MS)
+    cache.set(key, Date.now() + MISSING_GATEWAY_ROUTE_TTL_MS)
   }
   return response
 }
@@ -674,7 +681,7 @@ async function probeDashboard(): Promise<{ available: boolean; url: string }> {
       signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
     })
     const available = url === CLAUDE_DASHBOARD_URL && sessions.ok &&
-      (sessions.headers.get('content-type') ?? '').includes('application/json')
+      (sessions.headers.get('content-type') ?? '').toLowerCase().includes('application/json')
     return { available, url }
   } catch {
     return { available: false, url }
@@ -731,7 +738,7 @@ async function probeKanban(dashboard: DashboardCapabilities['dashboard']): Promi
     if (dashboard.url !== CLAUDE_DASHBOARD_URL) return false
     if (res.status === 404 || res.status === 405) return false
     if (res.status === 401 || res.status === 403) return true
-    if (res.ok) return (res.headers.get('content-type') ?? '').includes('application/json')
+    if (res.ok) return (res.headers.get('content-type') ?? '').toLowerCase().includes('application/json')
   } catch {
     // A transport failure is not evidence that the selected board vanished.
   }
@@ -1001,7 +1008,7 @@ export async function ensureGatewayProbed(): Promise<GatewayCapabilities> {
  * (for example after a docker compose restart). See #275.
  */
 export async function forceReprobeGateway(): Promise<GatewayCapabilities> {
-  missingGatewayRoutes.clear()
+  missingGatewayRoutes = new Map()
   return probeGateway({ force: true })
 }
 

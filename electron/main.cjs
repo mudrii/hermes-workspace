@@ -22,7 +22,8 @@ const AIONCORE_BASE_URL = (
 ).replace(/\/$/, '')
 const AIONCORE_URL = `${AIONCORE_BASE_URL}/health`
 const HERMES_GATEWAY_URL = 'http://127.0.0.1:8642/health'
-const configuredDashboard = process.env.HERMES_DASHBOARD_URL?.trim() || process.env.CLAUDE_DASHBOARD_URL?.trim()
+const configuredDashboard =
+  process.env.HERMES_DASHBOARD_URL?.trim() || process.env.CLAUDE_DASHBOARD_URL?.trim()
 const dashboardBase = (configuredDashboard || 'http://127.0.0.1:9119').replace(/\/+$/, '')
 const HERMES_DASHBOARD_URL = `${dashboardBase}/api/status`
 const HERMES_INSTALL_SCRIPT =
@@ -157,9 +158,18 @@ async function checkForAppUpdates() {
 }
 
 function checkHttp(url, timeoutMs = 2500) {
+  let target
+  try {
+    target = new URL(url)
+  } catch {
+    return Promise.resolve(false)
+  }
+  if (target.protocol !== 'http:' && target.protocol !== 'https:') {
+    return Promise.resolve(false)
+  }
+  const transport = target.protocol === 'https:' ? https : http
   return new Promise((resolve) => {
-    const transport = url.startsWith('https://') ? https : http
-    const request = transport.get(url, { timeout: timeoutMs }, (response) => {
+    const request = transport.get(target, { timeout: timeoutMs }, (response) => {
       resolve((response.statusCode || 500) < 500)
       response.resume()
     })

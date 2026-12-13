@@ -417,6 +417,37 @@ describe('gateway-capabilities', () => {
     expect(requested(`${api}/api/sessions/__probe__/chat/stream`)).toBe(2)
   })
 
+  it('does not restore a stale route miss after reconnect', async () => {
+    const api = 'http://gateway.test'
+    const route = '/v1/commands'
+    process.env.HERMES_API_URL = api
+    let finishOldRequest!: (response: Response) => void
+    const oldResponse = new Promise<Response>((resolve) => { finishOldRequest = resolve })
+    let commandsRequests = 0
+    fetchMock.mockImplementation((url: string) => {
+      if (url !== `${api}${route}`) return new Response(null, { status: 404 })
+      commandsRequests++
+      return commandsRequests === 1 ? oldResponse : Response.json({ commands: [] })
+    })
+
+    const mod = await loadMod()
+    const first = mod.optionalGatewayFetch(route)
+    await mod.forceReprobeGateway()
+    finishOldRequest(new Response(null, { status: 404 }))
+    expect((await first)?.status).toBe(404)
+
+    expect((await mod.optionalGatewayFetch(route))?.status).toBe(200)
+  })
+
+  it('uses the same cache entry for methods that fetch normalizes', async () => {
+    fetchMock.mockReturnValue(new Response(null, { status: 404 }))
+    const mod = await loadMod()
+
+    await mod.optionalGatewayFetch('/optional', { method: 'post' })
+    expect(await mod.optionalGatewayFetch('/optional', { method: 'POST' })).toBeNull()
+    expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/optional'))).toHaveLength(1)
+  })
+
   it('keeps a known Kanban board through failed capability probes', async () => {
     const dashboard = 'http://dashboard.test'
     process.env.HERMES_API_URL = 'http://gateway.test'
@@ -424,6 +455,38 @@ describe('gateway-capabilities', () => {
     process.env.HERMES_DASHBOARD_TOKEN = 'deployment-token'
     let dashboardOnline = true
     let boardResponse: Response | Error = Response.json({ columns: [] })
+    fetchMock.mockImplementation((url: string) => {
+      if (url === `${dashboard}/api/status`) {
+        return dashboardOnline
+          ? Response.json({ version: '0.23.5' })
+          : new Response(null, { status: 503 })
+      }
+      if (url === `${dashboard}/api/sessions?limit=1`) return Response.json({ sessions: [] })
+      if (url === `${dashboard}/api/plugins/kanban/board`) {
+        if (boardResponse instanceof Error) throw boardResponse
+        return boardResponse
+      }
+      return new Response(null, { status: 404 })
+    })
+
+    const mod = await loadMod()
+    expect((await mod.probeGateway({ force: true })).kanban).toBe(true)
+    boardResponse = new DOMException('Timed out', 'TimeoutError')
+    expect((await mod.probeGateway({ force: true })).kanban).toBe(true)
+    dashboardOnline = false
+    expect((await mod.probeGateway({ force: true })).kanban).toBe(true)
+    dashboardOnline = true
+    boardResponse = new Response(null, { status: 404 })
+    expect((await mod.probeGateway({ force: true })).kanban).toBe(false)
+  })
+
+  it('handles mixed-case JSON for a Kanban board through failed capability probes', async () => {
+    const dashboard = 'http://dashboard.test'
+    process.env.HERMES_API_URL = 'http://gateway.test'
+    process.env.HERMES_DASHBOARD_URL = dashboard
+    process.env.HERMES_DASHBOARD_TOKEN = 'deployment-token'
+    let dashboardOnline = true
+    let boardResponse: Response | Error = Response.json({ columns: [] },{headers:{'Content-Type':'Application/JSON; charset=UTF-8'}})
     fetchMock.mockImplementation((url: string) => {
       if (url === `${dashboard}/api/status`) {
         return dashboardOnline
