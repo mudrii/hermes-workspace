@@ -1,5 +1,11 @@
 # Security remediation validation — 2026-11-07
 
+## Follow-up — 2026-12-13
+
+Removed expired `minimumReleaseAgeExclude` entries and no-op overrides from `pnpm-workspace.yaml` and `pnpm-lock.yaml`, keeping active security floors (including `tar: 8.0.2`, `dompurify: 3.5.0`, and `minimatch@>=7 <11.0.1`). Added validation hardening and 14 new unit tests covering Electron dashboard URL/protocol probing (`electron/main.cjs`), API `no-store` cache headers and IPv6 listen formatting (`server-entry.js`), HTTP-method-keyed missing-route caching and case-insensitive `content-type` checks (`gateway-capabilities.ts`), dashboard profile name validation (`profiles-browser.ts`), `HermesHttpError` error naming (`claude-dashboard-api.ts`), and swarm broadcast/orchestrator worker routing.
+
+`pnpm audit --prod` reports zero vulnerabilities. The full `pnpm audit` reports one moderate build-time finding (`glob` 7.2.3 via `electron-builder`), with zero high or critical findings. A frozen install, the production build, and all 800 tests (127 test files; zero ESLint errors on the four new test files) pass. The launchd service restarted against Hermes Agent v1.0.3, reporting `zero-fork` with `missing=[]`, HTTP 200 with `no-store` headers on `/api/healthcheck`, HTTP 401 on anonymous `/api/gateway-status`, and HTTP 200 on authenticated `/api/gateway-status`, `/api/sessions`, `/api/skills`, and `/api/profiles`.
+
 ## Follow-up — 2026-12-09
 
 Merged official `main` at `f7f64a96` (the one-time Aurora notice card) into `maintenance/hermes-update-20261128`. Advisories published since November 28 were fixed with the same versions Hermes Agent v1.0.0 uses: cross-spawn 7.1.2 (critical GHSA-ghv9-86vm-4v8m, via `@react-three/drei` > cross-env), dompurify 3.5.0 (high GHSA-hrxw-jjj6-2g2j, via monaco-editor), ws 8.23.0 (high GHSA-37g9-w4hg-h9qr, direct), tar 7.5.24 (high GHSA-ph3c-p786-j4rp), and minimatch 11.0.10 (low GHSA-3924-r96c-gp9w). Workspace sets no `minimumReleaseAge`, so these fixes need no release-age exclusions, and the existing `minimumReleaseAgeExclude` list has no effect. `pnpm audit --prod` reports no known vulnerabilities. The full audit still reports 21 high and 1 moderate advisories for tar below 8, and 1 moderate for glob 7.2.3. Both come only through electron-builder's build-time tree, and fixing them needs a major-version override.
