@@ -1,5 +1,11 @@
 # Security remediation validation — 2026-11-07
 
+## Follow-up — 2026-12-17
+
+Added security overrides in `pnpm-workspace.yaml` and refreshed `pnpm-lock.yaml` to resolve newly published advisories: `vite` 8.3.6 → 8.4.4 (critical GHSA-p4f5-76q4-ffq7), `semver` 6.3.1 / 7.7.4 → `^6.3.2` / `^7.8.6` (moderate GHSA-rfgr-cjwv-66j6), and `decode-uri-component` 0.4.1 → `^0.5.1` (high GHSA-qr28-fpjm-wq7f and moderate GHSA-vcc3-ghjq-m6fr via `@lobehub/ui`).
+
+`pnpm audit --prod` reports zero vulnerabilities. The full `pnpm audit` reports two moderate build-time findings (`glob` `<=14.0.5` and `semver` `<5.7.3`, both only under `electron-builder`), with zero high or critical findings. All 800 tests (127 test files) and the production build pass. The `ai.hermes.workspace` launchd service restarted against Hermes Agent `v1.0.5+7.gd9e41f2`, reporting `zero-fork` mode, HTTP 200 with `no-store` headers on `/api/healthcheck`, HTTP 401 on anonymous `/api/gateway-status`, and HTTP 200 on authenticated `/api/gateway-status`.
+
 ## Follow-up — 2026-12-13
 
 Removed expired `minimumReleaseAgeExclude` entries and no-op overrides from `pnpm-workspace.yaml` and `pnpm-lock.yaml`, keeping active security floors (including `tar: 8.0.2`, `dompurify: 3.5.0`, and `minimatch@>=7 <11.0.1`). Added validation hardening and 14 new unit tests covering Electron dashboard URL/protocol probing (`electron/main.cjs`), API `no-store` cache headers and IPv6 listen formatting (`server-entry.js`), HTTP-method-keyed missing-route caching and case-insensitive `content-type` checks (`gateway-capabilities.ts`), dashboard profile name validation (`profiles-browser.ts`), `HermesHttpError` error naming (`claude-dashboard-api.ts`), and swarm broadcast/orchestrator worker routing.
